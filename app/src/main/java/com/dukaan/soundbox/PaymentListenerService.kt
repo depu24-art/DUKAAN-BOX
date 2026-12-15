@@ -5,7 +5,7 @@ import android.content.ComponentName
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 
-/** Payment apps ki notification sunta hai aur paisa aane par bolta hai. */
+/** Payment apps aur bank SMS ki notification sunta hai. Paisa aane par bolta hai. */
 class PaymentListenerService : NotificationListenerService() {
     private lateinit var prefs: Prefs
     private var speaker: Speaker? = null
@@ -47,23 +47,24 @@ class PaymentListenerService : NotificationListenerService() {
             .joinToString(" ")
         if (text.isBlank()) return
 
-        val paise = PaymentParser.parse(text) ?: return
+        val parsed = PaymentParser.parse(text) ?: return
 
         // Ek hi notification update hokar dobara aaye to dobara na bole.
-        val key = sbn.packageName + ":" + paise
+        val key = sbn.packageName + ":" + parsed.credit + ":" + parsed.paise
         val now = System.currentTimeMillis()
         if (key == lastKey && now - lastTime < 8000L) return
         lastKey = key
         lastTime = now
 
         val label = app?.label ?: sbn.packageName
-        prefs.add(paise, label)
+        val isNew = prefs.addOrMerge(parsed, label, sbn.packageName)
+        if (!isNew) return // Wahi payment, doosre source se. Dobara nahi bolna.
+        if (!parsed.credit && !prefs.speakDebit) return // Paisa gaya: list mein likha, bola nahi.
 
-        val say = if (prefs.speakApp) app?.say else null
-        val name = if (prefs.speakApp) app?.label else null
+        val named = prefs.speakApp && app != null && app.say.isNotEmpty()
         speaker?.speak(
-            HindiSpeech.sentence(paise, say),
-            HindiSpeech.englishSentence(paise, name),
+            HindiSpeech.sentence(parsed.paise, if (named) app?.say else null, parsed.credit),
+            HindiSpeech.englishSentence(parsed.paise, if (named) app?.label else null, parsed.credit),
             prefs.volume,
             prefs.rate,
             if (prefs.twice) 2 else 1

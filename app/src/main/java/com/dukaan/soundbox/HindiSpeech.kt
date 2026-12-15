@@ -39,23 +39,27 @@ object HindiSpeech {
     }
 
     /** Jaise: "फोनपे पर पाँच सौ रुपये प्राप्त हुए" */
-    fun sentence(paise: Long, appSay: String?): String {
+    fun sentence(paise: Long, appSay: String?, credit: Boolean = true): String {
         val r = paise / 100
         val p = (paise % 100).toInt()
         val out = mutableListOf<String>()
-        if (appSay != null) out.add("$appSay पर")
+        if (appSay != null) out.add(appSay + if (credit) " पर" else " से")
         if (r > 0) out.add(words(r) + if (r == 1L) " रुपया" else " रुपये")
         if (p > 0) out.add(ONES[p] + " पैसे")
-        out.add("प्राप्त हुए")
+        out.add(if (credit) "प्राप्त हुए" else "भेजे गए")
         return out.joinToString(" ")
     }
 
     /** Agar phone mein Hindi voice na ho to ye English line bolta hai. */
-    fun englishSentence(paise: Long, appName: String?): String {
+    fun englishSentence(paise: Long, appName: String?, credit: Boolean = true): String {
         val r = paise / 100
         val p = paise % 100
         val amt = if (p > 0L) "$r rupees and $p paise" else "$r rupees"
-        return if (appName != null) "Received $amt on $appName" else "Received $amt"
+        return if (credit) {
+            if (appName != null) "Received $amt on $appName" else "Received $amt"
+        } else {
+            if (appName != null) "Paid $amt via $appName" else "Paid $amt"
+        }
     }
 
     fun inr(paise: Long): String {

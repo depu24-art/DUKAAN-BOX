@@ -6,7 +6,17 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
 
-data class Entry(val id: Long, val ts: Long, val paise: Long, val app: String)
+/** type: "C" = paisa aaya (credit), "D" = paisa gaya (debit). acct = khate ke aakhri 4 digit. */
+data class Entry(
+    val id: Long,
+    val ts: Long,
+    val paise: Long,
+    val app: String,
+    val type: String = "C",
+    val bank: String = "",
+    val acct: String = "",
+    val sources: String = ""
+)
 
 class Prefs(context: Context) {
     val sp: SharedPreferences =
@@ -36,13 +46,24 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("anyApp", false)
         set(v) { sp.edit().putBoolean("anyApp", v).apply() }
 
+    /** Paisa jaane (debit) par bhi bolna. Shuru mein band. */
+    var speakDebit: Boolean
+        get() = sp.getBoolean("speakDebit", false)
+        set(v) { sp.edit().putBoolean("speakDebit", v).apply() }
+
     private fun load(): MutableList<Entry> {
         val out = mutableListOf<Entry>()
         try {
             val arr = JSONArray(sp.getString("history", "[]"))
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
-                out.add(Entry(o.getLong("id"), o.getLong("ts"), o.getLong("paise"), o.optString("app", "")))
+                out.add(
+                    Entry(
+                        o.getLong("id"), o.getLong("ts"), o.getLong("paise"), o.optString("app", ""),
+                        o.optString("type", "C"), o.optString("bank", ""), o.optString("acct", ""),
+                        o.optString("sources", "")
+                    )
+                )
             }
         } catch (e: Exception) {
         }
@@ -53,7 +74,10 @@ class Prefs(context: Context) {
         val arr = JSONArray()
         for (e in list.takeLast(300)) {
             arr.put(
-                JSONObject().put("id", e.id).put("ts", e.ts).put("paise", e.paise).put("app", e.app)
+                JSONObject()
+                    .put("id", e.id).put("ts", e.ts).put("paise", e.paise).put("app", e.app)
+                    .put("type", e.type).put("bank", e.bank).put("acct", e.acct)
+                    .put("sources", e.sources)
             )
         }
         sp.edit().putString("history", arr.toString()).apply()
@@ -68,12 +92,36 @@ class Prefs(context: Context) {
         return c.timeInMillis
     }
 
-    fun add(paise: Long, app: String) {
-        synchronized(LOCK) {
+    /**
+     * Naya payment jodta hai. Ek hi payment ki notification PhonePe se bhi aati hai aur bank SMS se bhi.
+     * Agar 2 minute ke andar usi rashi ka payment kisi DUSRE source se pehle se hai, to naya nahi
+     * banata, bas us entry mein bank/khata jod deta hai. True = naya payment, False = purane mein mila diya.
+     */
+    fun addOrMerge(p: Parsed, appLabel: String, pkg: String): Boolean {
+        return synchronized(LOCK) {
             val list = load()
             val now = System.currentTimeMillis()
-            list.add(Entry(now * 1000 + (list.size % 1000), now, paise, app))
+            val type = if (p.credit) "C" else "D"
+            var merged = false
+            for (i in list.indices.reversed()) {
+                val e = list[i]
+                if (now - e.ts > 120_000L) break
+                if (e.type == type && e.paise == p.paise && !e.sources.split(",").contains(pkg)) {
+                    list[i] = e.copy(
+                        app = if (e.app == "SMS" && appLabel != "SMS") appLabel else e.app,
+                        bank = if (e.bank.isEmpty()) p.bank else e.bank,
+                        acct = if (e.acct.isEmpty()) p.acct else e.acct,
+                        sources = e.sources + "," + pkg
+                    )
+                    merged = true
+                    break
+                }
+            }
+            if (!merged) {
+                list.add(Entry(now * 1000 + (list.size % 1000), now, p.paise, appLabel, type, p.bank, p.acct, pkg))
+            }
             store(list)
+            !merged
         }
     }
 
